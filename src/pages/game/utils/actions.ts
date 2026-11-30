@@ -1,7 +1,6 @@
 import { soundManager } from "@/pages/game/utils/sounds";
 import { atom } from "jotai";
 import { preferencesAtom } from "../../settings/utils/preferences";
-import { variants } from "../../settings/utils/variants";
 import { calculateAIMove } from "./ai";
 import {
   cloneBoard,
@@ -9,10 +8,14 @@ import {
   getPieceAt,
   setPieceAt,
 } from "./board";
-import { multiplayerService } from "./multiplayer";
-import { multiplayerGameStateAtom } from "./multiplayer-state";
+import { multiplayerService, type GameRoom } from "./multiplayer";
+import {
+  activeVariantAtom,
+  multiplayerGameStateAtom,
+  opponentDisconnectAtom,
+} from "./multiplayer-state";
 import { checkGameOver, getValidMoves, hasAnyCaptures } from "./rules";
-import type { Position } from "./state";
+import type { BoardState, Position } from "./state";
 import {
   boardAtom,
   capturedPiecesAtom,
@@ -33,7 +36,7 @@ export const selectPieceActionAtom = atom(null, (get, set, pos: Position) => {
   const currentTurn = get(currentTurnAtom);
   const gameStatus = get(gameStatusAtom);
   const prefs = get(preferencesAtom);
-  const variant = variants[prefs.variant];
+  const variant = get(activeVariantAtom);
 
   if (gameStatus !== "playing") {
     return;
@@ -80,7 +83,7 @@ export const movePieceActionAtom = atom(null, (get, set, to: Position) => {
   const selectedPiece = get(selectedPieceAtom);
   const currentTurn = get(currentTurnAtom);
   const prefs = get(preferencesAtom);
-  const variant = variants[prefs.variant];
+  const variant = get(activeVariantAtom);
   const capturedPieces = get(capturedPiecesAtom);
 
   if (!selectedPiece) return;
@@ -108,7 +111,7 @@ export const movePieceActionAtom = atom(null, (get, set, to: Position) => {
 
   newBoard = setPieceAt(newBoard, from, null);
 
-  let movedPiece = { ...piece };
+  const movedPiece = { ...piece };
   const shouldPromote =
     !piece.isKing &&
     ((piece.color === "dark" && to.row === newBoard.length - 1) ||
@@ -180,7 +183,8 @@ export const movePieceActionAtom = atom(null, (get, set, to: Position) => {
       multiplayerState.playerId,
       { from, to, captures: moveData.capturedPieces },
       newBoard,
-      nextTurn
+      nextTurn,
+      currentTurn
     );
   }
 });
@@ -216,7 +220,7 @@ export const getHintActionAtom = atom(null, (get, set) => {
   const gameStatus = get(gameStatusAtom);
   const gameMode = get(gameModeAtom);
   const prefs = get(preferencesAtom);
-  const variant = variants[prefs.variant];
+  const variant = get(activeVariantAtom);
 
   if (gameStatus !== "playing") return;
   if (gameMode === "ai" && currentTurn === "dark") return;
@@ -238,8 +242,7 @@ export const getHintActionAtom = atom(null, (get, set) => {
 });
 
 export const newGameActionAtom = atom(null, (get, set) => {
-  const prefs = get(preferencesAtom);
-  const variant = variants[prefs.variant];
+  const variant = get(activeVariantAtom);
   const newBoard = createInitialBoard(variant);
 
   set(boardAtom, newBoard);
@@ -261,7 +264,7 @@ export const executeAIMoveActionAtom = atom(null, async (get, set) => {
   const gameMode = get(gameModeAtom);
   const gameStatus = get(gameStatusAtom);
   const prefs = get(preferencesAtom);
-  const variant = variants[prefs.variant];
+  const variant = get(activeVariantAtom);
 
   if (gameMode !== "ai" || currentTurn !== "dark" || gameStatus !== "playing")
     return;
@@ -292,7 +295,7 @@ export const executeAIMoveActionAtom = atom(null, async (get, set) => {
 
   newBoard = setPieceAt(newBoard, aiMove.from, null);
 
-  let movedPiece = { ...piece };
+  const movedPiece = { ...piece };
   const shouldPromote =
     !piece.isKing &&
     ((piece.color === "dark" && aiMove.to.row === newBoard.length - 1) ||
@@ -351,7 +354,7 @@ export const applyOpponentMoveActionAtom = atom(
     moveData: {
       from: Position;
       to: Position;
-      board: any;
+      board: BoardState;
       currentTurn: "light" | "dark";
       captures?: Position[];
     }
@@ -386,3 +389,61 @@ export const applyOpponentMoveActionAtom = atom(
     }
   }
 );
+
+const countPieces = (board: BoardState) => {
+  const counts = { dark: 0, light: 0 };
+  board.forEach((row) =>
+    row.forEach((cell) => {
+      if (cell) counts[cell.color]++;
+    })
+  );
+  return counts;
+};
+
+/**
+ * Replace local game state with the server's copy of the room. Used to recover
+ * when a move event was missed (dropped socket, backgrounded tab, etc).
+ */
+export const syncFromRoomActionAtom = atom(null, (get, set, room: GameRoom) => {
+  const multiplayerState = get(multiplayerGameStateAtom);
+  if (!multiplayerState.isMultiplayer) return;
+
+  set(multiplayerGameStateAtom, { ...multiplayerState, room });
+
+  const opponent = room.players.find((p) => p.id !== multiplayerState.playerId);
+  if (!opponent || opponent.isConnected || room.status !== "playing") {
+    set(opponentDisconnectAtom, null);
+  } else if (!get(opponentDisconnectAtom)) {
+    // We missed the disconnect event (e.g. we were offline too); show it without a countdown.
+    set(opponentDisconnectAtom, { since: Date.now(), reconnectBy: null });
+  }
+
+  if (room.board) {
+    const localBoard = get(boardAtom);
+    const changed = JSON.stringify(localBoard) !== JSON.stringify(room.board);
+    if (changed) {
+      const initial = countPieces(createInitialBoard(get(activeVariantAtom)));
+      const current = countPieces(room.board);
+      set(boardAtom, room.board);
+      set(capturedPiecesAtom, {
+        dark: Math.max(0, initial.dark - current.dark),
+        light: Math.max(0, initial.light - current.light),
+      });
+      set(lastMoveAtom, null);
+      set(selectedPieceAtom, null);
+      set(validMovesAtom, []);
+    }
+  }
+
+  if (get(currentTurnAtom) !== room.currentTurn) {
+    set(currentTurnAtom, room.currentTurn);
+    set(selectedPieceAtom, null);
+    set(validMovesAtom, []);
+  }
+
+  if (room.status === "finished" && get(gameStatusAtom) === "playing") {
+    const won = room.winner !== null && room.winner === multiplayerState.playerColor;
+    set(gameStatusAtom, room.winner === null ? "draw" : won ? "won" : "lost");
+    set(winnerAtom, room.winner);
+  }
+});

@@ -1,8 +1,7 @@
 import { atom } from "jotai";
 import { atomWithStorage } from "jotai/utils";
-import { preferencesAtom } from "../../settings/utils/preferences";
-import { variants } from "../../settings/utils/variants";
 import { createInitialBoard } from "./board";
+import { activeVariantAtom } from "./multiplayer-state";
 
 export type PieceColor = "dark" | "light";
 
@@ -25,9 +24,7 @@ export const boardAtom = atom(
     const storedBoard = get(_boardStateAtom);
     if (storedBoard !== null) return storedBoard;
 
-    const prefs = get(preferencesAtom);
-    const variant = variants[prefs.variant];
-    return createInitialBoard(variant);
+    return createInitialBoard(get(activeVariantAtom));
   },
   (_get, set, newBoard: BoardState) => {
     set(_boardStateAtom, newBoard);

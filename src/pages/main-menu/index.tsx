@@ -1,4 +1,4 @@
-import { AppRoute } from "@/App";
+import { AppRoute } from "@/routes";
 import { MiniPiece } from "@/components/Piece";
 import GameButton from "@/components/ui/GameButton";
 import { Icon } from "@/components/ui/icons";
@@ -23,18 +23,21 @@ const MainMenu: React.FC = () => {
       <div className="flex-1 flex flex-col items-center justify-center text-center min-h-0 py-4">
         {/* hero pieces: a crowned king flanked by two men */}
         <div className="relative h-28 w-64 sm:h-36 sm:w-80 mb-2" aria-hidden>
-          <span className="float absolute left-2 top-8 sm:top-10" style={{ "--r": "-10deg" } as React.CSSProperties}>
+          <span
+            className="float absolute left-2 top-8 sm:top-10"
+            style={{ "--r": "-10deg", "--dur": "4.4s", "--lift": "7px", "--sway": "2.5deg" } as React.CSSProperties}
+          >
             <MiniPiece color="dark" size={76} />
           </span>
           <span
             className="float absolute left-1/2 -translate-x-1/2 top-0"
-            style={{ "--r": "4deg", animationDelay: "-1.2s" } as React.CSSProperties}
+            style={{ "--r": "4deg", "--dur": "5.2s", "--lift": "10px", "--sway": "-2deg", animationDelay: "-1.6s" } as React.CSSProperties}
           >
             <MiniPiece color="light" isKing size={104} />
           </span>
           <span
             className="float absolute right-2 top-10 sm:top-12"
-            style={{ "--r": "8deg", animationDelay: "-2.1s" } as React.CSSProperties}
+            style={{ "--r": "8deg", "--dur": "3.8s", "--lift": "6px", "--sway": "3.5deg", animationDelay: "-2.7s" } as React.CSSProperties}
           >
             <MiniPiece color="dark" isKing size={64} />
           </span>

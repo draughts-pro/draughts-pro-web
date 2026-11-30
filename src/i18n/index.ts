@@ -48,9 +48,11 @@ export const useDocumentMeta = () => {
 
   useEffect(() => {
     const isOffline = import.meta.env.VITE_OFFLINE_MODE === "true";
+    // Not every language defines the offline variants of these strings.
+    const meta: { titleOffline?: string; descriptionOffline?: string } = t.meta;
     
     document.title = isOffline 
-      ? (t.meta as any).titleOffline || `Draughts Pro - ${t.mainMenu.playAI}`
+      ? meta.titleOffline || `Draughts Pro - ${t.mainMenu.playAI}`
       : t.meta.title;
       
     document.documentElement.lang = language;
@@ -58,7 +60,7 @@ export const useDocumentMeta = () => {
     const metaDescription = document.querySelector('meta[name="description"]');
     if (metaDescription) {
       metaDescription.setAttribute("content", isOffline 
-        ? (t.meta as any).descriptionOffline || "Play checkers locally against AI. Free browser-based checkers game with smooth gameplay."
+        ? meta.descriptionOffline || "Play checkers locally against AI. Free browser-based checkers game with smooth gameplay."
         : t.meta.description
       );
     }

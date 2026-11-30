@@ -5,16 +5,8 @@ import MultiplayerGame from "@/pages/multiplayer-game";
 import MultiplayerLobby from "@/pages/multiplayer-lobby";
 import Settings from "@/pages/settings";
 import React from "react";
+import { AppRoute } from "@/routes";
 import { BrowserRouter, HashRouter, Navigate, Route, Routes } from "react-router-dom";
-
-export const AppRoute = {
-  mainMenu: "/",
-  settings: "/settings",
-  game: "/game",
-  multiplayerLobby: "/multiplayer",
-  multiplayerGame: "/multiplayer-game/:roomId",
-  joinRoom: "/join/:roomId",
-};
 
 const App: React.FC = () => {
   useDocumentMeta();

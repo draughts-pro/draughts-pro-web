@@ -1,5 +1,5 @@
 import { useAtomValue } from "jotai";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import type { GameRoom } from "../game/utils/multiplayer";
 import { multiplayerService } from "../game/utils/multiplayer";
@@ -24,29 +24,42 @@ export default function useLobby() {
     return newId;
   });
 
+  // The latest room, readable from cleanup code that runs after the last render.
+  const roomRef = useRef<GameRoom | null>(null);
+  roomRef.current = room;
+  // Set when the game starts: the lobby closes then, but the player must stay in the room.
+  const gameStartingRef = useRef(false);
+
   useEffect(() => {
     const connectToServer = async () => {
       try {
         await multiplayerService.connect();
-      } catch (err) {
+      } catch {
         setError("Failed to connect to server. Please try again.");
       }
     };
 
     connectToServer();
-    
-    // If roomId is present in URL, pre-fill and switch to join mode
-    if (roomId && mode === "menu") {
+
+    // If roomId is present in URL and we're not already in a room, pre-fill and switch to join mode
+    if (roomId && !roomRef.current) {
       setRoomCode(roomId.toUpperCase());
       setMode("join");
     }
+  }, [roomId]);
 
+  // Leaving the lobby page (back button, menu link, closing the route) while
+  // waiting in a room frees the seat on the server.
+  useEffect(() => {
     return () => {
-      if (room) {
-        multiplayerService.leaveRoom(room.id, playerId);
+      const currentRoom = roomRef.current;
+      if (currentRoom && !gameStartingRef.current) {
+        multiplayerService
+          .leaveRoom(currentRoom.id, playerId)
+          .catch((err) => console.error("Error leaving room:", err));
       }
     };
-  }, []);
+  }, [playerId]);
 
   useEffect(() => {
     multiplayerService.onPlayerJoined((data) => {
@@ -59,6 +72,7 @@ export default function useLobby() {
       setRoom(data.room);
     });
     multiplayerService.onGameStart((data) => {
+      gameStartingRef.current = true;
       navigate(`/multiplayer-game/${data.room.id}`, {
         state: { room: data.room, playerId },
       });
@@ -98,7 +112,7 @@ export default function useLobby() {
       } else {
         setError(result.error || "Failed to create room");
       }
-    } catch (err) {
+    } catch {
       setError("Failed to create room. Please try again.");
     } finally {
       setLoading(false);
@@ -132,7 +146,7 @@ export default function useLobby() {
       } else {
         setError(result.error || "Failed to join room");
       }
-    } catch (err) {
+    } catch {
       setError("Failed to join room. Please try again.");
     } finally {
       setLoading(false);
@@ -152,7 +166,7 @@ export default function useLobby() {
         playerId,
         !player.isReady
       );
-    } catch (err) {
+    } catch {
       setError("Failed to update ready status");
     } finally {
       setLoading(false);

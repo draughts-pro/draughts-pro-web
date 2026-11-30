@@ -44,37 +44,124 @@ export interface GameRoom {
   winner: PieceColor | null;
 }
 
+interface PendingMove {
+  roomId: string;
+  playerId: string;
+  move: MoveData;
+  newBoard: (Piece | null)[][];
+  nextTurn: PieceColor;
+  moverColor: PieceColor;
+}
+
 class MultiplayerService {
   private socket: Socket | null = null;
   private connected: boolean = false;
+  private reconnectCallbacks = new Set<() => void>();
+  private resyncCallbacks = new Set<() => void>();
+  private pendingMove: PendingMove | null = null;
+  private movesInFlight = 0;
 
   connect(): Promise<void> {
     return new Promise((resolve, reject) => {
-      if (this.connected && this.socket) {
+      if (this.socket?.connected) {
+        this.connected = true;
         resolve();
         return;
       }
 
-      this.socket = io(BACKEND_URL, {
+      // Reuse the existing socket so listeners registered on it are kept.
+      if (this.socket) {
+        const socket = this.socket;
+        const onConnect = () => {
+          socket.off('connect_error', onError);
+          resolve();
+        };
+        const onError = (error: Error) => {
+          socket.off('connect', onConnect);
+          reject(error);
+        };
+        socket.once('connect', onConnect);
+        socket.once('connect_error', onError);
+        socket.connect();
+        return;
+      }
+
+      const socket = io(BACKEND_URL, {
         transports: ['websocket', 'polling'],
         reconnection: true,
-        reconnectionAttempts: 5,
+        reconnectionAttempts: Infinity,
         reconnectionDelay: 1000,
+        reconnectionDelayMax: 5000,
       });
+      this.socket = socket;
 
-      this.socket.on('connect', () => {
+      let initialConnect = true;
+
+      socket.on('connect', () => {
         this.connected = true;
-        resolve();
+        if (initialConnect) {
+          initialConnect = false;
+          resolve();
+          return;
+        }
+        // A reconnect gives the socket a new id, so the server no longer has it
+        // in the game room and broadcasts are missed until we rejoin.
+        this.reconnectCallbacks.forEach((cb) => cb());
       });
 
-      this.socket.on('connect_error', (error) => {
-        reject(error);
+      socket.on('connect_error', (error) => {
+        if (initialConnect) reject(error);
       });
 
-      this.socket.on('disconnect', () => {
+      socket.on('disconnect', () => {
         this.connected = false;
       });
     });
+  }
+
+  /** Called whenever the socket reconnects after a drop. */
+  onReconnect(callback: () => void) {
+    this.reconnectCallbacks.add(callback);
+    return () => {
+      this.reconnectCallbacks.delete(callback);
+    };
+  }
+
+  /** Called when local and server state may have diverged (e.g. a move failed to send). */
+  onResyncNeeded(callback: () => void) {
+    this.resyncCallbacks.add(callback);
+    return () => {
+      this.resyncCallbacks.delete(callback);
+    };
+  }
+
+  /** True while a move is being sent; a resync then could undo the local move. */
+  hasMoveInFlight(): boolean {
+    return this.movesInFlight > 0;
+  }
+
+  /**
+   * Resend a move that never reached the server, if the server still thinks it
+   * is the mover's turn. Returns true if a move was resent.
+   */
+  async flushPendingMove(serverTurn: PieceColor): Promise<boolean> {
+    const pending = this.pendingMove;
+    if (!pending) return false;
+    this.pendingMove = null;
+    if (serverTurn !== pending.moverColor) return false;
+    const result = await this.makeMove(
+      pending.roomId,
+      pending.playerId,
+      pending.move,
+      pending.newBoard,
+      pending.nextTurn,
+      pending.moverColor
+    );
+    return result.success;
+  }
+
+  clearPendingMove() {
+    this.pendingMove = null;
   }
 
   disconnect() {
@@ -118,16 +205,36 @@ class MultiplayerService {
     playerId: string,
     move: MoveData,
     newBoard: (Piece | null)[][],
-    nextTurn: PieceColor
+    nextTurn: PieceColor,
+    moverColor: PieceColor
   ): Promise<{ success: boolean; error?: string }> {
-    const result = await this.emitWithAck('makeMove', {
-      roomId,
-      playerId,
-      move,
-      newBoard,
-      nextTurn,
-    });
-    return result;
+    this.movesInFlight++;
+    try {
+      const result = await this.emitWithAck('makeMove', {
+        roomId,
+        playerId,
+        move,
+        newBoard,
+        nextTurn,
+      });
+      if (!result?.success) {
+        // Server rejected the move: our board is out of sync with the server.
+        this.pendingMove = null;
+        this.requestResync();
+      }
+      return result ?? { success: false, error: 'No response' };
+    } catch (error) {
+      // Not connected or timed out: keep the move to resend once reconnected.
+      this.pendingMove = { roomId, playerId, move, newBoard, nextTurn, moverColor };
+      this.requestResync();
+      return { success: false, error: (error as Error).message };
+    } finally {
+      this.movesInFlight--;
+    }
+  }
+
+  private requestResync() {
+    this.resyncCallbacks.forEach((cb) => cb());
   }
 
   async endGame(
@@ -176,7 +283,7 @@ class MultiplayerService {
     this.socket?.on('playerLeft', callback);
   }
 
-  onPlayerDisconnected(callback: (data: { playerId: string }) => void) {
+  onPlayerDisconnected(callback: (data: { playerId: string; graceSeconds?: number }) => void) {
     this.socket?.on('playerDisconnected', callback);
   }
 
@@ -216,20 +323,25 @@ class MultiplayerService {
     this.socket?.off('playerReconnected');
   }
 
-  private emitWithAck(event: string, data: any): Promise<any> {
+  // Every server ack has this shape; callers narrow it to the fields they expect.
+  private emitWithAck<T extends { success: boolean; error?: string }>(
+    event: string,
+    data: Record<string, unknown>
+  ): Promise<T> {
     return new Promise((resolve, reject) => {
       if (!this.socket || !this.socket.connected) {
         reject(new Error('Socket not connected'));
         return;
       }
 
-      this.socket.emit(event, data, (response: any) => {
-        resolve(response);
-      });
-
-      setTimeout(() => {
+      const timer = setTimeout(() => {
         reject(new Error('Request timeout'));
       }, 10000);
+
+      this.socket.emit(event, data, (response: T) => {
+        clearTimeout(timer);
+        resolve(response);
+      });
     });
   }
 }

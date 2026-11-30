@@ -213,6 +213,11 @@
   font-weight: 900;
   line-height: 0.95;
   letter-spacing: -0.01em;
+  /* The gradient is clipped to the text but only painted inside this box; the
+     tight line-height would leave descenders (the "g") outside it. Pad the box
+     to cover them and pull the margins back so the layout doesn't move. */
+  padding-block: 0.06em 0.2em;
+  margin-block: -0.06em -0.2em;
   color: var(--gold-hi);
   background: linear-gradient(180deg, oklch(0.98 0.08 95) 0%, var(--gold) 55%, oklch(0.74 0.16 70) 100%);
   -webkit-background-clip: text;
@@ -1065,6 +1070,34 @@
   animation-delay: calc(var(--i, 0) * 150ms);
 }
 
+/* opponent dropped mid-game: notice over the board */
+.reconnect-notice {
+  animation: reconnect-in 220ms ease-out;
+}
+
+.reconnect-dot {
+  flex-shrink: 0;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--gold);
+  box-shadow: 0 0 0 0 oklch(0.84 0.16 84 / 0.6);
+  animation: reconnect-pulse 1.4s ease-out infinite;
+}
+
+@keyframes reconnect-in {
+  from {
+    opacity: 0;
+    translate: 0 -8px;
+  }
+}
+
+@keyframes reconnect-pulse {
+  to {
+    box-shadow: 0 0 0 8px oklch(0.84 0.16 84 / 0);
+  }
+}
+
 @keyframes thinking {
   0%, 100% {
     transform: translateY(0);
@@ -1105,16 +1138,20 @@
   }
 }
 
+/* Hero pieces: a slow bob around each piece's own tilt. Each piece sets its own
+   --dur / --lift / --sway so they drift in and out of step like real objects. */
 .float {
-  animation: float 3.6s ease-in-out infinite alternate;
+  animation: float var(--dur, 4s) ease-in-out infinite;
+  will-change: transform;
 }
 
 @keyframes float {
-  from {
-    transform: translateY(-4px) rotate(var(--r, 0deg));
+  0%,
+  100% {
+    transform: translateY(0) rotate(var(--r, 0deg));
   }
-  to {
-    transform: translateY(6px) rotate(calc(var(--r, 0deg) * -1));
+  50% {
+    transform: translateY(calc(var(--lift, 8px) * -1)) rotate(calc(var(--r, 0deg) + var(--sway, 3deg)));
   }
 }
 
@@ -1257,6 +1294,7 @@
   .rays,
   .trophy-bob,
   .thinking-dot,
+  .reconnect-dot,
   .seat-wait,
   .sq[data-hint]::after,
   .sq-target::after {

@@ -1,6 +1,6 @@
 import { translationsAtom } from "@/i18n";
 import { useAtomValue, useSetAtom } from "jotai";
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Board from "../../components/Board";
 import GameButton from "../../components/ui/GameButton";
@@ -10,13 +10,14 @@ import { preferencesAtom } from "../settings/utils/preferences";
 import ConfirmationModal from "./ui/confirmation-modal";
 import GameOverModal from "./ui/game-over-modal";
 import PlayerInfo from "./ui/player-info";
+import ReconnectNotice from "./ui/reconnect-notice";
 import {
   executeAIMoveActionAtom,
   forfeitActionAtom,
   getHintActionAtom,
   newGameActionAtom,
 } from "./utils/actions";
-import { multiplayerGameStateAtom } from "./utils/multiplayer-state";
+import { activeVariantKeyAtom, multiplayerGameStateAtom } from "./utils/multiplayer-state";
 import {
   capturedPiecesAtom,
   currentTurnAtom,
@@ -62,6 +63,7 @@ const GameScreen: React.FC = () => {
   const t = useAtomValue(translationsAtom);
   const preferences = useAtomValue(preferencesAtom);
   const multiplayerState = useAtomValue(multiplayerGameStateAtom);
+  const activeVariantKey = useAtomValue(activeVariantKeyAtom);
   const isMultiplayer = multiplayerState.isMultiplayer;
 
   const [confirmModalState, setConfirmModalState] = useState<{
@@ -81,13 +83,13 @@ const GameScreen: React.FC = () => {
     }
   }, [currentTurn, gameMode, isAiThinking, executeAIMove, isMultiplayer]);
 
-  const handleBackToMenu = () => {
+  const handleBackToMenu = useCallback(() => {
     setConfirmModalState({ isOpen: true, type: "backToMenu" });
-  };
+  }, []);
 
-  const handleForfeit = () => {
+  const handleForfeit = useCallback(() => {
     setConfirmModalState({ isOpen: true, type: "forfeit" });
-  };
+  }, []);
 
   const handleConfirm = () => {
     if (confirmModalState.type === "backToMenu") {
@@ -201,23 +203,25 @@ const GameScreen: React.FC = () => {
         </GameButton>
         <div className="flex-1 min-w-0 text-center">
           <p className="text-[0.65rem] font-black uppercase tracking-[0.12em] text-text-dim">{t.game.gameMode}</p>
-          <p className="truncate text-sm sm:text-base font-black">{t.variants[preferences.variant]}</p>
+          <p className="truncate text-sm sm:text-base font-black">{t.variants[activeVariantKey]}</p>
         </div>
         <SoundToggle />
       </header>
 
       <div className="game-grid flex-1 min-h-0">
-        <PlayerInfo
-          className="[grid-area:top]"
-          name={topPlayerName}
-          isTurn={currentTurn === topPlayerColor}
-          capturedCount={topCapturedCount}
-          pieceColor={topPlayerColor}
-          isComputer={!isMultiplayer}
-          isRival={isMultiplayer}
-          isThinking={isAiThinking}
-          clockSeconds={clocks[topPlayerColor]}
-        />
+        <div className="[grid-area:top] flex flex-col gap-2 min-w-0">
+          <PlayerInfo
+            name={topPlayerName}
+            isTurn={currentTurn === topPlayerColor}
+            capturedCount={topCapturedCount}
+            pieceColor={topPlayerColor}
+            isComputer={!isMultiplayer}
+            isRival={isMultiplayer}
+            isThinking={isAiThinking}
+            clockSeconds={clocks[topPlayerColor]}
+          />
+          {isMultiplayer && <ReconnectNotice />}
+        </div>
 
         <div className="board-stage [grid-area:board]">
           <Board />

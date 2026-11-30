@@ -204,7 +204,7 @@ function applyMove(
 
   newBoard = setPieceAt(newBoard, move.from, null);
 
-  let movedPiece = { ...piece };
+  const movedPiece = { ...piece };
   const shouldPromote =
     !piece.isKing &&
     ((piece.color === "dark" && move.to.row === newBoard.length - 1) ||
@@ -455,7 +455,7 @@ function iterativeDeepening(
   useAdvancedEval: boolean = false,
   useQuiescence: boolean = false
 ): EvaluatedMove[] {
-  let allMoves = orderMoves(initialMoves, board);
+  const allMoves = orderMoves(initialMoves, board);
 
   let evaluatedMoves: EvaluatedMove[] = allMoves.map((move) => ({
     ...move,
